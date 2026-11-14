@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="PS1 Generator">
+  <!-- PS1 生成器：终端提示符 >_ -->
+  <rect width="64" height="64" fill="#fffff8"/>
+  <rect x="1.25" y="1.25" width="61.5" height="61.5" fill="none" stroke="#111111" stroke-width="1.5"/>
+  <rect x="9" y="16" width="46" height="32" fill="#161616"/>
+  <text x="15" y="38" font-family="Menlo, Consolas, 'Courier New', monospace" font-size="19" fill="#a00000">&gt;</text>
+  <rect x="28.5" y="30.5" width="13" height="3.6" fill="#fffff8"/>
+  <path d="M9 16 h46" stroke="#333333" stroke-width="1"/>
+</svg>
