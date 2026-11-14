@@ -1,1 +1,4 @@
 .DS_Store
+
+# WorkBuddy assistant workspace
+.workbuddy/
