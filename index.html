@@ -9,7 +9,7 @@
       content="在线 Bash PS1 提示符生成器：Ubuntu 默认、经典、现代分段布局，Powerlevel10k 风格配色，纯 ASCII 兼容老终端"
     />
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="./css/style.css?v=20261115b" />
+    <link rel="stylesheet" href="./css/style.css?v=20261201a" />
   </head>
   <body>
     <!-- Header / nav（与 zhyantao.github.io 博客站一致） -->
@@ -104,8 +104,9 @@
           <h3><span class="step-badge">5</span> 其他选项</h3>
           <div class="row">
             <label class="inline"><input type="checkbox" id="opt-context" /> 显示 用户@主机 段</label>
-            <label class="inline"><input type="checkbox" id="opt-git" checked /> 显示 Git 分支（所有布局均生效）</label>
-            <label class="inline"><input type="checkbox" id="opt-gitdirty" checked /> Git 修改标记（*）</label>
+            <label class="inline"><input type="checkbox" id="opt-git" checked /> 显示 Git 分支与计数（所有布局均生效）</label>
+            <label class="inline"><input type="checkbox" id="opt-gitdirty" checked /> Git 变更计数（!N +M -K）</label>
+            <label class="inline"><input type="checkbox" id="opt-gituntracked" /> 包含未跟踪文件（较慢）</label>
             <label class="inline"><input type="checkbox" id="opt-newline" /> 提示符换行显示</label>
           </div>
         </div>
@@ -114,7 +115,7 @@
           <h3><span class="step-badge">6</span> 生成的 PS1 代码</h3>
           <textarea id="ps1-output" readonly spellcheck="false"></textarea>
           <p class="tip sans">
-            提示：颜色转义已用 \[ \] 包裹，bash 计算提示符宽度时不会把颜色序列算进去，长命令换行不会错位；分隔符使用 256 色（38;5;N / 48;5;N）；分隔符与符号全部使用 ASCII 字符（&gt; | / $ # *），无需特殊字体，老终端也可正常显示；PS1 使用单引号赋值，其中的 $(...) 命令替换会在每次提示符显示时执行，不会在赋值时被展开。
+            提示：颜色转义已用 \[ \] 包裹，bash 计算提示符宽度时不会把颜色序列算进去，长命令换行不会错位；分隔符使用 256 色（38;5;N / 48;5;N）；分隔符与符号全部使用 ASCII 字符（&gt; | / $ # ! + - @），无需特殊字体，老终端也可正常显示；PS1 使用单引号赋值，其中的 $(...) 命令替换会在每次提示符显示时执行，不会在赋值时被展开。Git 段由随代码生成的 __ps1_git 函数计算：每个提示符只调用一次 git status --porcelain --branch，同时解析分支、变更文件数（!N）与领先/落后提交（+M / -K），非 Git 目录静默隐藏，detached HEAD 显示 @短哈希；默认只统计已跟踪文件（--untracked-files=no），勾选“包含未跟踪文件”后改为正常扫描。GIT_OPTIONAL_LOCKS=0 可避免每次刷新索引；如开启未跟踪统计后仍觉慢，可执行 git config --global core.untrackedCache true（git ≥ 2.37 还可 core.fsmonitor true）让 git status 复用缓存。粘贴后 source ~/.bashrc 或重开终端生效。
           </p>
         </div>
 
@@ -215,6 +216,7 @@
           showContext: true,
           showGit: false,
           showDirty: false,
+          showUntracked: false,
           colors: {
             context: { fg: "绿", bg: "默认" },
             dir: { fg: "蓝", bg: "默认" },
@@ -230,6 +232,7 @@
           showContext: true,
           showGit: false,
           showDirty: false,
+          showUntracked: false,
           colors: {
             context: { fg: "绿", bg: "默认" },
             dir: { fg: "蓝", bg: "默认" },
@@ -245,6 +248,7 @@
           showContext: false,
           showGit: true,
           showDirty: true,
+          showUntracked: false,
           colors: {
             context: { fg: "黑", bg: "灰240" },
             dir: { fg: "亮白", bg: "灰236" },
@@ -260,6 +264,7 @@
           showContext: false,
           showGit: true,
           showDirty: true,
+          showUntracked: false,
           colors: {
             context: { fg: "黑", bg: "灰240" },
             dir: { fg: "亮白", bg: "灰236" },
@@ -296,14 +301,48 @@
         return v; // 纯 ASCII：> | /
       }
       function gitCmd() {
-        const dirty = $("opt-gitdirty").checked;
-        // git branch --show-current 需 git ≥ 2.22（2019 年）；symbolic-ref 自 git 1.6（2008 年）即支持，老机器可用
-        // 分支上显示分支名；detached HEAD 回退显示 commit 短 hash；非 git 目录静默返回空
-        if (dirty) {
-          // 整个 PS1 用单引号包裹，命令替换无需 \ 转义；内部统一用双引号避免引号冲突
-          return `$(b=$(git symbolic-ref --short -q HEAD 2>/dev/null); if [ -z "$b" ]; then b=$(git rev-parse --short HEAD 2>/dev/null); fi; if [ -n "$b" ]; then printf "%s%s" "$b" "$(git status --porcelain 2>/dev/null | grep -q . && echo " *")" ; fi)`;
+        return "$(__ps1_git)";
+      }
+      // 生成 Git 状态函数：只在提示符显示时执行一次，避免多个 git 子进程拖慢回车
+      function gitFunc() {
+        if (!$("opt-gitdirty").checked) {
+          return [
+            "__ps1_git() {",
+            "  local b",
+            "  b=$(GIT_OPTIONAL_LOCKS=0 git symbolic-ref --short -q HEAD 2>/dev/null)",
+            '  if [ -z "$b" ]; then',
+            '    b=$(GIT_OPTIONAL_LOCKS=0 git rev-parse --short HEAD 2>/dev/null) && b="@$b"',
+            "  fi",
+            '  [ -n "$b" ] && printf %s "$b"',
+            "}",
+          ].join("\n");
         }
-        return `$(b=$(git symbolic-ref --short -q HEAD 2>/dev/null); if [ -z "$b" ]; then b=$(git rev-parse --short HEAD 2>/dev/null); fi; echo "$b")`;
+        const untracked = $("opt-gituntracked").checked ? "normal" : "no";
+        return [
+          "__ps1_git() {",
+          "  local out h rest b n ahead behind",
+          "  # 单次 git 调用同时取分支、变更数与领先/落后提交；默认只统计已跟踪文件，避免扫描未跟踪目录",
+          '  out=$(GIT_OPTIONAL_LOCKS=0 git status --porcelain --branch --untracked-files=' +
+            untracked +
+            " 2>/dev/null) || return 0",
+          '  case $out in "## "*) ;; *) return 0 ;; esac',
+          "  h=${out%%$'\\n'*}",
+          "  h=${h:3}",
+          "  case $h in",
+          '    "HEAD ("*) b="@$(GIT_OPTIONAL_LOCKS=0 git rev-parse --short HEAD 2>/dev/null)" ;;',
+          '    "No commits yet on "*) b=${h#No commits yet on } ;;',
+          "    *) b=${h%%...*} ;;",
+          "  esac",
+          "  rest=${out//$'\\n'/}",
+          "  n=$(( ${#out} - ${#rest} ))",
+          '  case $h in *"ahead "*) rest=${h##*ahead }; ahead=${rest%%[!0-9]*} ;; esac',
+          '  case $h in *"behind "*) rest=${h##*behind }; behind=${rest%%[!0-9]*} ;; esac',
+          '  printf %s "$b"',
+          '  [ "$n" -gt 0 ] && printf " !%s" "$n"',
+          '  [ -n "$ahead" ] && printf " +%s" "$ahead"',
+          '  [ -n "$behind" ] && printf " -%s" "$behind"',
+          "}",
+        ].join("\n");
       }
 
       // ========== 初始化分段配色控件 ==========
@@ -390,7 +429,7 @@
           segs.push({
             type: "git",
             code: gitCmd(),
-            preview: $("opt-gitdirty").checked ? "main *" : "main",
+            preview: $("opt-gitdirty").checked ? "main !2 +1" : "main",
             join: layout === "ubuntu" ? " " : undefined,
           });
         }
@@ -546,6 +585,7 @@
         $("opt-context").checked = p.showContext;
         $("opt-git").checked = p.showGit;
         $("opt-gitdirty").checked = p.showDirty;
+        $("opt-gituntracked").checked = p.showUntracked;
         document
           .querySelectorAll('input[name="style"]')
           .forEach((cb) => (cb.checked = p.bold && cb.value === "1"));
@@ -577,13 +617,17 @@
         const promptLead = layout === "ubuntu" && !$("opt-git").checked ? "" : " ";
 
         // PS1 用单引号包裹：赋值时不展开，命令替换在每次提示符时惰性执行（bash 3.2 与 4/5 均适用）
-        $("ps1-output").value = `export PS1='${buildPS1(
-          contentSegs,
-          promptSeg,
-          useSep,
-          newline,
-          promptLead
-        )}'`;
+        // 已开启 Git 段时先定义 __ps1_git，函数里只调用一次 git，避免每次回车派生多个子进程
+        const gitFuncDef = $("opt-git").checked ? `${gitFunc()}\n\n` : "";
+        $("ps1-output").value =
+          gitFuncDef +
+          `export PS1='${buildPS1(
+            contentSegs,
+            promptSeg,
+            useSep,
+            newline,
+            promptLead
+          )}'`;
 
         renderPreview(contentSegs, promptSeg, useSep, newline, promptLead);
         updateSwatches();
@@ -602,7 +646,7 @@
       $("layout").addEventListener("change", () =>
         applyLayoutPreset($("layout").value)
       );
-      ["separator", "prompt-char", "opt-context", "opt-git", "opt-gitdirty", "opt-newline"].forEach(
+      ["separator", "prompt-char", "opt-context", "opt-git", "opt-gitdirty", "opt-gituntracked", "opt-newline"].forEach(
         (id) => $(id).addEventListener("change", updatePreview)
       );
       document
